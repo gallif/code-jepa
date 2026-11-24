@@ -95,6 +95,10 @@ class HierarchyConfig:
     # code token, as in E2, while steps/units keep the tree mask (free-program-token control).
     # "units_and_code": both (hybrid: keeps the unit -> program link without the bottleneck).
     program_tokens: str = "tree"
+    # "tree": unit tokens read their header lines (lines in no step) and their step tokens (E4 and the
+    # released free / tree models). "span": they read every code token of their function. "span_and_steps":
+    # every code token of their function and their step tokens (recipe v2, X1).
+    unit_tokens: str = "tree"
     # "span": every node token reads its own span (default). "program": step/unit descriptions keep their
     # segments but target the program's approach token (same amount of text, no span grounding control).
     ground: str = "span"

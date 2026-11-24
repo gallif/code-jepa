@@ -50,7 +50,8 @@ def export_model(config_path: str | Path, checkpoint: str | Path, out_dir: str |
     (out / "config.yaml").write_text(yaml.safe_dump(cfg.to_dict(), sort_keys=False))
     meta = {"source_config": str(config_path), "source_checkpoint": str(checkpoint),
             "step": state.get("step") if isinstance(state, dict) else None,
-            "program_tokens": cfg.hierarchy.program_tokens, "seed": cfg.train.seed}
+            "program_tokens": cfg.hierarchy.program_tokens,
+            "unit_tokens": getattr(cfg.hierarchy, "unit_tokens", "tree"), "seed": cfg.train.seed}
     meta.update(metadata or {})
     (out / "metadata.json").write_text(json.dumps(meta, indent=2))
     return out

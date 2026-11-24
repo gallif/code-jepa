@@ -112,12 +112,17 @@ def _parent_step_header_lines(step: Node, nodes_by_id: dict[str, Node]) -> set[i
     return own
 
 
-def _allowed_code_lines(node: Node, nodes_by_id: dict[str, Node]) -> set[int]:
+UNIT_TOKEN_MODES = ("tree", "span", "span_and_steps")
+
+
+def _allowed_code_lines(node: Node, nodes_by_id: dict[str, Node], unit_tokens: str = "tree") -> set[int]:
     if node.level == "step" and not node.children_ids:
         return lines_in_span(node.span)
     if node.level == "step":
         return _parent_step_header_lines(node, nodes_by_id)
     if node.level == "unit":
+        if unit_tokens in ("span", "span_and_steps"):
+            return lines_in_span(node.span)
         return _header_lines(node, nodes_by_id)
     return set()
 
@@ -170,6 +175,9 @@ def pack_record(
     ground_program = cfg.hierarchy.ground == "program"
     if cfg.hierarchy.program_tokens not in ("tree", "all_code", "units_and_code"):
         raise ValueError(f"hierarchy.program_tokens must be tree | all_code | units_and_code, got {cfg.hierarchy.program_tokens!r}")
+    unit_tokens = getattr(cfg.hierarchy, "unit_tokens", "tree")
+    if unit_tokens not in UNIT_TOKEN_MODES:
+        raise ValueError(f"hierarchy.unit_tokens must be {' | '.join(UNIT_TOKEN_MODES)}, got {unit_tokens!r}")
     if cfg.hierarchy.ground not in ("span", "program"):
         raise ValueError(f"hierarchy.ground must be span | program, got {cfg.hierarchy.ground!r}")
     record_id = str(record.get("id") or record.get("problem_id") or "")
@@ -292,12 +300,14 @@ def pack_record(
             continue  # no token of its own
         mask[seq_i, seq_i] = 0.0
         child_ids = [nid for nid in _allowed_node_ids(node) if nid in id_to_seq]
+        if node.level == "unit" and unit_tokens == "span":
+            child_ids = []  # the unit reads its code directly, not its steps
         if node.level in ("approach", "intent") and (
             not child_ids or cfg.hierarchy.program_tokens == "all_code" or ground_program
         ):
             mask[seq_i, :n_code] = 0.0
         else:
-            allowed_lines = _allowed_code_lines(node, nodes_by_id)
+            allowed_lines = _allowed_code_lines(node, nodes_by_id, unit_tokens)
             for line in allowed_lines:
                 for tok_i in tokens_on_line.get(line, []):
                     mask[seq_i, tok_i] = 0.0
