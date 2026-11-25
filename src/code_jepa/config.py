@@ -139,9 +139,28 @@ class ViewObjective:
 
 @dataclass
 class MaskedNodesObjective:
+    """Code -> code JEPA (recipe v2, X2): predict a held-out unit's embedding from the rest of the program.
+
+    For a program with >= ``min_units`` top-level units, one target unit u (a unit that contains no other
+    top-level unit) is drawn per example: at random each time in training, fixed per example in eval. A
+    second, *context* row holds the program's code with u's lines deleted (original position ids kept, so
+    there is a gap where u was) and the node tokens of every node outside u. A ``<pred_unit>`` token at u's
+    position reads the context row's unit / approach / intent tokens (``pred_reads: nodes``), or those plus
+    every remaining code token (``nodes_and_code``). Its projection (text-side heads, as for the other
+    predictor tokens) is pulled to u's code-side unit embedding from the normal row, with ``distance``.
+    """
+
     enabled: bool = False
+    # Only "unit" is implemented. The default is kept for older configs, which all have enabled: false.
     levels: list[str] = field(default_factory=lambda: ["step", "unit"])
+    # "no_detach" (as in the view loss) | "detach" (stop-grad on the full-row unit embedding).
     target: str = "no_detach"
+    weight: float = 0.5
+    distance: str = "cosine"
+    pred_reads: str = "nodes"
+    min_units: int = 2
+    # Apply SIGReg (at the unit level's weight) to the context predictions too.
+    sigreg: bool = True
 
 
 @dataclass

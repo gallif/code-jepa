@@ -18,7 +18,7 @@ from code_jepa.metrics import representation_metrics
 from code_jepa.model import HierarchicalCodeJEPA, build_tiny_backbone
 from code_jepa.tokenize_utils import load_tokenizer
 
-LOG_KEYS = ("total", "lm", "view", "sigreg", "view_step", "view_unit", "view_approach", "view_intent")
+LOG_KEYS = ("total", "lm", "view", "sigreg", "masked", "view_step", "view_unit", "view_approach", "view_intent")
 
 
 def set_seed(seed: int) -> None:

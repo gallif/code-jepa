@@ -341,3 +341,135 @@ def pack_record(
         # Unit count from the full tree, so single/multi-unit splits survive node_levels filtering (E2).
         extra={"n_code": n_code, "n_view": t, "n_units": sum(n.level == "unit" for n in nodes_all)},
     )
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Code -> code JEPA (recipe v2, X2): context rows with one top-level unit deleted.
+
+PRED_READS_MODES = ("nodes", "nodes_and_code")
+
+
+def masked_unit_targets(nodes: list[Node], min_units: int = 2) -> list[str]:
+    """Top-level units that may be held out: the program has >= ``min_units`` top-level units, and the
+    unit contains no other top-level unit (so deleting it never deletes a whole other unit; in
+    CodeContests a ``main`` unit often spans the file and contains the functions)."""
+    top = [n for n in nodes if n.level == "unit" and not n.nested]
+    if len(top) < max(min_units, 2):
+        return []
+    out = []
+    for u in top:
+        lines_u = lines_in_span(u.span)
+        if not any(o is not u and lines_in_span(o.span) <= lines_u for o in top):
+            out.append(u.node_id)
+    return out
+
+
+def _descendants(node_id: str, nodes_by_id: dict[str, Node]) -> set[str]:
+    seen, stack = set(), [node_id]
+    while stack:
+        nid = stack.pop()
+        if nid in seen or nid not in nodes_by_id:
+            continue
+        seen.add(nid)
+        stack.extend(nodes_by_id[nid].children_ids)
+    return seen
+
+
+@dataclass
+class ContextRow:
+    input_ids: list[int]
+    position_ids: list[int]
+    mask: torch.Tensor
+    pred_pos: int
+    target_node_idx: int  # index of the held-out unit in the full row's node list
+    target_id: str
+
+
+def pack_context_row(
+    tokenizer: PreTrainedTokenizerBase,
+    cfg: ExperimentConfig,
+    full: PackedExample,
+    target_id: str,
+) -> ContextRow | None:
+    """The context row for held-out unit ``target_id`` of an already packed ``full`` row.
+
+    Code tokens of the target's lines are removed; the rest keep their original position ids. Nodes in
+    the target's subtree are removed, and so is any other node left with no code lines. The remaining
+    node tokens follow the same attention rules as in ``pack_record``, restricted to the remaining code.
+    The ``<pred_unit>`` token sits at the target unit's position and reads the remaining unit, approach and
+    intent tokens (plus all remaining code with ``pred_reads: nodes_and_code``). No description text.
+    Returns None if nothing usable is left."""
+    mcfg = cfg.objectives.masked_nodes
+    if mcfg.pred_reads not in PRED_READS_MODES:
+        raise ValueError(f"masked_nodes.pred_reads must be {' | '.join(PRED_READS_MODES)}, got {mcfg.pred_reads!r}")
+    if cfg.hierarchy.ground != "span":
+        raise ValueError("masked_nodes needs hierarchy.ground: span")
+    unit_tokens = getattr(cfg.hierarchy, "unit_tokens", "tree")
+    nodes = full.nodes
+    nodes_by_id = {n.node_id: n for n in nodes}
+    if target_id not in nodes_by_id:
+        return None
+    target = nodes_by_id[target_id]
+    target_idx = next(i for i, n in enumerate(nodes) if n.node_id == target_id)
+
+    code_ids, line_of = token_lines(tokenizer, full.code)
+    n_code = len(code_ids)
+    deleted = lines_in_span(target.span)
+    kept = [i for i in range(n_code) if line_of[i] not in deleted]
+    if not kept or len(kept) == n_code:
+        return None
+    ctx_of_orig = {orig: k for k, orig in enumerate(kept)}
+    kept_on_line: dict[int, list[int]] = {}
+    for orig in kept:
+        kept_on_line.setdefault(line_of[orig], []).append(orig)
+
+    removed = _descendants(target_id, nodes_by_id)
+
+    def remaining_lines(node: Node) -> set[int]:
+        return {ln for ln in lines_in_span(node.span) if ln in kept_on_line}
+
+    ctx_nodes = [n for n in nodes if n.node_id not in removed and (n.level in ("approach", "intent") or remaining_lines(n))]
+    ctx_ids = {n.node_id for n in ctx_nodes}
+
+    input_ids = [code_ids[i] for i in kept]
+    position_ids = list(kept)  # original positions: a gap where the target was
+    node_pos: dict[str, int] = {}
+    for node in ctx_nodes:
+        lines = remaining_lines(node) if node.level not in ("approach", "intent") else set(kept_on_line)
+        last = max(kept_on_line[ln][-1] for ln in lines)
+        node_pos[node.node_id] = len(input_ids)
+        input_ids.append(_node_token_id(tokenizer, node.level))
+        position_ids.append(last)
+    pred_pos = len(input_ids)
+    input_ids.append(_pred_token_id(tokenizer, "unit"))
+    last_target_tok = max(i for i in range(n_code) if line_of[i] in deleted)
+    position_ids.append(last_target_tok)
+
+    t = len(input_ids)
+    n_kept = len(kept)
+    mask = torch.full((t, t), float("-inf"))
+    for k in range(n_kept):
+        mask[k, : k + 1] = 0.0
+    for node in ctx_nodes:
+        seq_i = node_pos[node.node_id]
+        mask[seq_i, seq_i] = 0.0
+        child_ids = [nid for nid in _allowed_node_ids(node) if nid in ctx_ids]
+        if node.level == "unit" and unit_tokens == "span":
+            child_ids = []
+        if node.level in ("approach", "intent") and (not child_ids or cfg.hierarchy.program_tokens == "all_code"):
+            mask[seq_i, :n_kept] = 0.0
+        else:
+            for line in _allowed_code_lines(node, nodes_by_id, unit_tokens):
+                for orig in kept_on_line.get(line, []):
+                    mask[seq_i, ctx_of_orig[orig]] = 0.0
+            for nid in child_ids:
+                mask[seq_i, node_pos[nid]] = 0.0
+        if node.level in ("approach", "intent") and cfg.hierarchy.program_tokens == "units_and_code":
+            mask[seq_i, :n_kept] = 0.0
+    mask[pred_pos, pred_pos] = 0.0
+    for node in ctx_nodes:
+        if node.level in ("unit", "approach", "intent"):
+            mask[pred_pos, node_pos[node.node_id]] = 0.0
+    if mcfg.pred_reads == "nodes_and_code":
+        mask[pred_pos, :n_kept] = 0.0
+    return ContextRow(input_ids, position_ids, mask, pred_pos, target_idx, target_id)

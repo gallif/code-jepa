@@ -226,7 +226,9 @@ class HierarchicalCodeJEPA(nn.Module):
         apply_view = True
         if self.training and cfg.jepa_dropout > 0:
             apply_view = torch.rand((), device=device) >= cfg.jepa_dropout
-        need_view = with_embeddings or (apply_view and (cfg.view.weight > 0 or cfg.sigreg.weight > 0))
+        need_view = with_embeddings or (
+            apply_view and (cfg.view.weight > 0 or cfg.sigreg.weight > 0 or cfg.masked_nodes.enabled)
+        )
 
         pred = target = None
         if need_view:
@@ -255,6 +257,10 @@ class HierarchicalCodeJEPA(nn.Module):
                     view_terms.append(term)
             if view_terms:
                 losses["view"] = torch.stack(view_terms).mean()
+            ctx_pred = None
+            if cfg.masked_nodes.enabled and "ctx_input_ids" in batch:
+                ctx_pred, ctx_target = self.masked_unit_forward(batch, code)
+                losses["masked"] = pairwise_distance(ctx_pred, ctx_target, cfg.masked_nodes.distance)
             if cfg.sigreg.weight > 0:
                 sides = {"code": code, "text": text, "target": target}
                 sig_terms, sig_w = [], []
@@ -274,6 +280,9 @@ class HierarchicalCodeJEPA(nn.Module):
                         sig_terms.append(term)
                         lw = cfg.sigreg.level_weights or {}
                         sig_w.append(float(lw.get(level, cfg.sigreg.weight)))
+                if ctx_pred is not None and cfg.masked_nodes.sigreg and ctx_pred.size(0) >= 2:
+                    sig_terms.append(self.sigreg(ctx_pred.float()))
+                    sig_w.append(float((cfg.sigreg.level_weights or {}).get("unit", cfg.sigreg.weight)))
                 if sig_terms:
                     stacked = torch.stack(sig_terms)
                     losses["sigreg"] = stacked.mean()  # unweighted, for logging
@@ -307,4 +316,27 @@ class HierarchicalCodeJEPA(nn.Module):
             + cfg.view.weight * losses["view"]
             + losses.get("sigreg_weighted", cfg.sigreg.weight * losses["sigreg"])
         )
+        if "masked" in losses:
+            losses["total"] = losses["total"] + cfg.masked_nodes.weight * losses["masked"]
         return losses
+
+    def masked_unit_forward(self, batch: dict, code: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """X2: (prediction, target) for the held-out units of the batch's context rows.
+
+        prediction: the context row's ``<pred_unit>`` state through the unit head (text-side heads, as for
+        the other predictor tokens). target: the held-out unit's code-side embedding from the full row
+        (``code``), detached only with ``masked_nodes.target: detach``."""
+        hidden = self._forward_hidden(
+            batch["ctx_input_ids"],
+            {"full_attention": batch["ctx_attention_mask"]},
+            batch["ctx_position_ids"],
+        )
+        state = self._gather(hidden, batch["ctx_pred_pos"].unsqueeze(1))  # [Bc, 1, H]
+        unit_id = LEVEL_NAMES.index("unit")
+        level = torch.full(state.shape[:2], unit_id, dtype=torch.long, device=state.device)
+        valid = torch.ones(state.shape[:2], dtype=torch.bool, device=state.device)
+        pred = self._project(state, level, valid, heads=self.text_heads)[:, 0]
+        target = code[batch["ctx_batch_idx"], batch["ctx_target_node"]]
+        if self.cfg.objectives.masked_nodes.target == "detach":
+            target = target.detach()
+        return pred, target
