@@ -1,7 +1,7 @@
 # Recipe v2: make H1 or H4 hold (plan for approval, 2026-11-24)
 
-**Status:** draft. Training runs wait for the owner's approval of this plan. Preparations that need no GPU are
-allowed now.
+**Status:** approved by the owner (2026-11-24). The revised H1 rule in §4 was agreed with Ido on 2026-11-25,
+before any X1 number was read.
 
 **Branch:** `recipe-v2`. An ingredient is merged back into `main` only if it passes its rule in §4.
 
@@ -147,7 +147,7 @@ conditions. The `recon` and `E1` reader runs are reused.
 - **Dropped:** same-problem retrieval (S4) as a pass condition. It is a program-to-program task, not span grounding,
   and it is where the 1000× retrieval-data gap matters most (`review_and_followups` §2). It is still reported.
 - **Added:** the 10-program condition and the phi-4 condition, which make the rule stricter elsewhere.
-- **Agree with Ido before the first X1 number.** Both rules are reported either way.
+- **Agreed with Ido on 2026-11-25, before any X1 number was read.** Both rules are reported either way.
 
 **H4 holds** under Ido's pre-registered R4 rule, unchanged:
 - gap share ≥ .20;
