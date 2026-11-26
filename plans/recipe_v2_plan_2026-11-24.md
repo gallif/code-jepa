@@ -3,6 +3,10 @@
 **Status:** approved by the owner (2026-11-24). The revised H1 rule in §4 was agreed with Ido on 2026-11-25,
 before any X1 number was read.
 
+**Base, from 2026-11-26 (owner's decision):** X1 `span_and_steps` (`configs/tzag_recipe_x1_span_and_steps_s82.yaml`).
+Every later arm changes one thing relative to it. X2 as first built collapsed. The owner chose to repair it next
+(re-wired arm `x2r_ema_unit_s82`, below in §5) before X3. See `docs/RESULTS_2026-11-25.md`, X2.
+
 **Branch:** `recipe-v2`. An ingredient is merged back into `main` only if it passes its rule in §4.
 
 **Read first:**
@@ -176,6 +180,7 @@ GPU-hours assume one L40S.
 | X1 `span_and_steps`: train and run the scorecard | about 3 h | right after X0 (can overlap X0) |
 | X0c phi-4 queries | about 1–2 h, needs about 29 GB | when a second GPU frees, or after X1 training |
 | X2: implement (no GPU), then train and run the scorecard | about 4 h | day 2 |
+| X2r, re-wired X2: EMA target, separate predictor head, collapse guard (stops at step 800 if unit eff. rank < 20). Needs the owner's go-ahead to run. | about 3.5 h, or about 30 min if the guard stops it | after X2 |
 | X1 `span`, if X1 helped | about 3 h | day 2–3 |
 | X3: generation, then train and run the scorecard | about 6 h | after X1 and X2 results |
 | Seeds 23 / 37 for the winning recipe | about 4 h | when a recipe passes |

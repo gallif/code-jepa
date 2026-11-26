@@ -130,3 +130,79 @@ def test_disabled_masked_nodes_leaves_batches_unchanged(cfg, tokenizer):
     ds = HierarchicalJsonlDataset(FIXTURE, tokenizer, cfg, split=None)
     batch = collate_packed([ds[0]], tokenizer.pad_token_id)
     assert "ctx_input_ids" not in batch
+
+
+# Re-wired X2 (2026-11-26): EMA target encoder, separate predictor head, collapse guard.
+def _ema_cfg(mcfg):
+    mcfg.objectives.lm.weight = 0.0
+    mcfg.objectives.view.weight = 0.0
+    mcfg.objectives.sigreg.weight = 0.0
+    mcfg.objectives.jepa_dropout = 0.0
+    mcfg.data.split = None
+    mcfg.objectives.masked_nodes.target = "ema"
+    mcfg.objectives.masked_nodes.predictor_head = "separate"
+    return mcfg
+
+
+def test_ema_target_has_no_gradient_and_starts_equal_to_online(mcfg, tokenizer):
+    c = _ema_cfg(mcfg)
+    model, _, batch = _model_and_batch(c, tokenizer)
+    with pytest.raises(RuntimeError):
+        model.compute_losses(batch)
+    model.init_ema()
+    assert not any(k.startswith("_ema") for k in model.state_dict())
+    assert any(k.startswith("masked_head.") for k in model.state_dict())
+    _, target = model.masked_unit_forward(batch, None)
+    assert not target.requires_grad
+    code, _ = model.view_embeddings(batch)
+    online = code[batch["ctx_batch_idx"], batch["ctx_target_node"]]
+    assert torch.allclose(target, online.float(), atol=1e-4)  # EMA starts as a copy
+
+    model.compute_losses(batch)["total"].backward()
+    grad = lambda m: sum(float(p.grad.abs().sum()) for p in m.parameters() if p.grad is not None)
+    assert grad(model.masked_head) > 0 and grad(model.backbone) > 0
+    assert grad(model.heads["unit"]) == 0  # the retrieval head is untouched by this loss
+    assert all(p.grad is None for p in model._ema.parameters())
+
+
+def test_update_ema_moves_toward_online(mcfg, tokenizer):
+    model, _, _ = _model_and_batch(_ema_cfg(mcfg), tokenizer)
+    model.init_ema()
+    p_o = next(model.heads["unit"].parameters())
+    p_t = next(model._ema["heads"]["unit"].parameters())
+    before = p_t.detach().clone()
+    with torch.no_grad():
+        p_o.add_(1.0)
+    model.update_ema(0.9)
+    assert torch.allclose(p_t, before + 0.1, atol=1e-5)
+    model.update_ema(1.0)
+    assert torch.allclose(p_t, before + 0.1, atol=1e-5)
+
+
+def test_bad_predictor_head_rejected(mcfg, tokenizer):
+    mcfg.objectives.masked_nodes.predictor_head = "mlp"
+    with pytest.raises(ValueError):
+        HierarchicalCodeJEPA(mcfg, tokenizer, backbone=build_tiny_backbone(len(tokenizer)))
+
+
+def _train_module():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts/train.py"
+    spec = importlib.util.spec_from_file_location("train_script", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_collapse_guard_and_momentum_schedule(mcfg):
+    train = _train_module()
+    mcfg.train.collapse_guard = {"metric": "eval_erank_code_unit", "min": 20, "after_step": 800}
+    assert train.collapsed(mcfg, {"eval_erank_code_unit": 5.0}, 400) is None  # too early
+    assert train.collapsed(mcfg, {"eval_erank_code_unit": 25.0}, 800) is None
+    assert "collapse guard" in train.collapsed(mcfg, {"eval_erank_code_unit": 10.0}, 800)
+    mcfg.train.collapse_guard = None
+    assert train.collapsed(mcfg, {"eval_erank_code_unit": 1.0}, 5000) is None
+    assert train.ema_momentum(mcfg, 0, 100) == pytest.approx(0.996)
+    assert train.ema_momentum(mcfg, 50, 100) == pytest.approx(0.998)
+    assert train.ema_momentum(mcfg, 100, 100) == pytest.approx(1.0)

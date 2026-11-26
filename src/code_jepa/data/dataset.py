@@ -60,8 +60,8 @@ class HierarchicalJsonlDataset(Dataset):
         self.masked = bool(mcfg.enabled)
         if self.masked and list(mcfg.levels) != ["unit"]:
             raise ValueError(f"masked_nodes.levels must be [unit] (only units are implemented), got {mcfg.levels!r}")
-        if self.masked and mcfg.target not in ("no_detach", "detach"):
-            raise ValueError(f"masked_nodes.target must be no_detach | detach, got {mcfg.target!r}")
+        if self.masked and mcfg.target not in ("no_detach", "detach", "ema"):
+            raise ValueError(f"masked_nodes.target must be no_detach | detach | ema, got {mcfg.target!r}")
         self.mask_targets = (
             [masked_unit_targets(ex.nodes, mcfg.min_units) for ex in self.examples] if self.masked else []
         )

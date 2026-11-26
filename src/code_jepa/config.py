@@ -153,8 +153,15 @@ class MaskedNodesObjective:
     enabled: bool = False
     # Only "unit" is implemented. The default is kept for older configs, which all have enabled: false.
     levels: list[str] = field(default_factory=lambda: ["step", "unit"])
-    # "no_detach" (as in the view loss) | "detach" (stop-grad on the full-row unit embedding).
+    # Where u's target embedding comes from: "no_detach" (the online full row, trained by this loss; the
+    # 2026-11-25 X2 run, which collapsed), "detach" (the online full row, stop-grad) or "ema" (an EMA copy of
+    # backbone + heads run on the full row, as in I-JEPA; the re-wired X2).
     target: str = "no_detach"
+    # EMA momentum, linear from the first value to the second over training (I-JEPA: 0.996 -> 1.0).
+    ema_momentum: list[float] = field(default_factory=lambda: [0.996, 1.0])
+    # "shared": the prediction goes through the unit projection head used for retrieval (2026-11-25 X2).
+    # "separate": its own predictor head, so this loss does not reshape the retrieval head directly.
+    predictor_head: str = "shared"
     weight: float = 0.5
     distance: str = "cosine"
     pred_reads: str = "nodes"
@@ -211,6 +218,9 @@ class TrainConfig:
     save_every: int = 500
     num_workers: int = 0
     max_grad_norm: float = 1.0
+    # Stop training if an eval metric falls below a floor, e.g. {metric: eval_erank_code_unit, min: 20,
+    # after_step: 800}. Saves collapsed.pt (not last.pt), writes COLLAPSED in the output dir, and exits with code 3.
+    collapse_guard: dict[str, Any] | None = None
 
 
 @dataclass
