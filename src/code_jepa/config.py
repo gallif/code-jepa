@@ -234,6 +234,12 @@ class DataConfig:
     # Evaluation and the LM prompt always use the true texts.
     shuffle_descriptions: bool = False
     shuffle_seed: int = 0
+    # Recipe v2, X3: JSONL files of description paraphrases, rows {"id", "node_id", "level", "text"} (record id and
+    # node id as in the training file). In the TRAINING split, each time an example is drawn, every node that has
+    # paraphrases gets one of them (uniformly) with probability paraphrase_prob, otherwise the teacher's text. The
+    # view row only: the LM prompt and every other split keep the teacher's texts.
+    paraphrases: list[str] = field(default_factory=list)
+    paraphrase_prob: float = 0.5
 
 
 @dataclass

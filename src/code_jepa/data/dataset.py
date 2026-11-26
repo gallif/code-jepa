@@ -43,6 +43,14 @@ class HierarchicalJsonlDataset(Dataset):
                 records.append(record)
         overrides = _shuffled_texts(records, cfg) if shuffle_descriptions else [None] * len(records)
         self.shuffled = bool(shuffle_descriptions)
+        # X3: paraphrases, training split only.
+        use_para = bool(cfg.data.paraphrases) and split == cfg.data.split
+        if use_para and shuffle_descriptions:
+            raise ValueError("data.paraphrases and data.shuffle_descriptions cannot be combined")
+        if use_para and not 0.0 <= cfg.data.paraphrase_prob <= 1.0:
+            raise ValueError(f"data.paraphrase_prob must be in [0, 1], got {cfg.data.paraphrase_prob}")
+        self.paraphrases = load_paraphrases(cfg.data.paraphrases) if use_para else {}
+        self.records: list[dict] = []
         for record, override in zip(records, overrides):
             packed = pack_record(record, tokenizer, cfg, text_override=override)
             if packed.dropped:
@@ -50,6 +58,7 @@ class HierarchicalJsonlDataset(Dataset):
                 if skip_dropped:
                     continue
             self.examples.append(packed)
+            self.records.append(record)
             if max_samples is not None and len(self.examples) >= max_samples:
                 break
         if not self.examples:
@@ -71,14 +80,45 @@ class HierarchicalJsonlDataset(Dataset):
     def __len__(self) -> int:
         return len(self.examples)
 
-    def __getitem__(self, idx: int) -> PackedExample:
+    def _paraphrased(self, idx: int) -> PackedExample:
+        """X3: the example repacked with each node's text drawn from the teacher's or its paraphrases."""
         ex = self.examples[idx]
+        rec_id = self.records[idx].get("id")
+        p = self.cfg.data.paraphrase_prob
+        override = {}
+        for node in ex.nodes:
+            options = self.paraphrases.get((rec_id, node.node_id))
+            if options and self._rng.random() < p:
+                override[node.node_id] = self._rng.choice(options)
+        if not override:
+            return ex
+        packed = pack_record(self.records[idx], self.tokenizer, self.cfg, text_override=override)
+        return ex if packed.dropped else packed  # a longer paraphrase that no longer fits: keep the teacher's
+
+    def __getitem__(self, idx: int) -> PackedExample:
+        ex = self._paraphrased(idx) if self.paraphrases else self.examples[idx]
         if not self.masked or not self.mask_targets[idx]:
             return ex
         targets = self.mask_targets[idx]
         rng = self._rng if self.mask_random else random.Random(idx)
         ctx = pack_context_row(self.tokenizer, self.cfg, ex, rng.choice(targets))
         return replace(ex, extra={**ex.extra, "ctx": ctx}) if ctx is not None else ex
+
+
+def load_paraphrases(paths: list[str]) -> dict[tuple[str, str], list[str]]:
+    """(record id, node id) -> paraphrases, pooled over ``paths``. Empty or truncated generations are skipped."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for path in paths:
+        with open(path) as handle:
+            for line in handle:
+                row = json.loads(line)
+                text = (row.get("text") or "").strip()
+                if not text or row.get("finish") == "length":
+                    continue
+                out.setdefault((row["id"], row["node_id"]), []).append(text)
+    if not out:
+        raise ValueError(f"no usable paraphrases in {paths}")
+    return out
 
 
 def _shuffled_texts(records: list[dict], cfg: ExperimentConfig) -> list[dict[str, str]]:
