@@ -1,4 +1,4 @@
-# Recipe v2, X3a (2026-11-26): X1 (the base) plus varied descriptions. In the training split, each time a program
+# Recipe v2, X3a (2026-11-26), THE BASE from 2026-11-27: X1 plus varied descriptions. In the training split, each time a program
 # is drawn, each node's description is, with probability .5, a paraphrase by another writer (Llama-3-8B-Instruct or
 # gemma-2-9b-it; bench/gen_paraphrases.py), otherwise the teacher's. Not phi-4, which writes the evaluation queries
 # of H1 criterion 3. Targets H1 on function rows, phi-4 queries and human docstrings. The CodeSearchNet-train
