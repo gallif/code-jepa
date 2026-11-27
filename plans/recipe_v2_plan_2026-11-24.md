@@ -181,6 +181,7 @@ GPU-hours assume one L40S.
 | X0c phi-4 queries | about 1–2 h, needs about 29 GB | when a second GPU frees, or after X1 training |
 | X2: implement (no GPU), then train and run the scorecard | about 4 h | day 2 |
 | X2r, re-wired X2: EMA target, separate predictor head, collapse guard (stops at step 800 if unit eff. rank < 20). Needs the owner's go-ahead to run. | about 3.5 h, or about 30 min if the guard stops it | after X2 |
+| X2r w=.1: X2r with masked weight .1. Done 2026-11-27: fails, the masked-unit objective is parked (see the results doc). | about 3.2 h | after X2r |
 | X1 `span`, if X1 helped | about 3 h | day 2–3 |
 | X3: generation, then train and run the scorecard | about 6 h | after X1 and X2 results |
 | Seeds 23 / 37 for the winning recipe | about 4 h | when a recipe passes |
