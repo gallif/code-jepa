@@ -184,6 +184,7 @@ GPU-hours assume one L40S.
 | X2r w=.1: X2r with masked weight .1. Done 2026-11-27: fails, the masked-unit objective is parked (see the results doc). | about 3.2 h | after X2r |
 | X1 `span`, if X1 helped | about 3 h | day 2–3 |
 | X3: generation, then train and run the scorecard | about 6 h | after X1 and X2 results |
+| X3a (paraphrases only; CSN pairs deferred to X3b). Done 2026-11-27: free, small gains on the targets, marginal on the merge rule (see the results doc). | 6.3 h | after X2r |
 | Seeds 23 / 37 for the winning recipe | about 4 h | when a recipe passes |
 
 ## 6. Mechanics
