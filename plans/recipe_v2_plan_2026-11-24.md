@@ -32,6 +32,10 @@ Every later arm changes one thing relative to it. X2 as first built collapsed. T
   - Closes 11% of the none → full gap against a pre-registered 20%.
   - Loses to an ICAE-style reconstruction vector.
 
+> **H4 on hold (owner's decision, 2026-11-27).** H1 is the target from now on. H1 tests the JEPA prediction directly,
+> while the model closest to H4's bar is a reconstruction objective (`recon`). R4 is still measured on full runs but
+> not optimised. If H4 stays below the bar, the paper reports it as not met.
+
 **Goal:** change the recipe so that **at least one of H1 and H4 holds**. Keep the JEPA objective, which means no
 contrastive negatives and no token reconstruction in the encoder.
 
