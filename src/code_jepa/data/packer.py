@@ -324,6 +324,8 @@ def pack_record(
     prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"] if prompt else []
     lm_ids = prompt_ids + code_ids
     lm_labels = [-100] * len(prompt_ids) + list(code_ids)
+    if record.get("no_lm"):  # X3b: e.g. CodeSearchNet-train programs, which have no intent / approach to prompt with
+        lm_labels = [-100] * len(lm_ids)
 
     return PackedExample(
         record_id=record_id,

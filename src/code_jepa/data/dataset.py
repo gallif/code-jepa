@@ -41,6 +41,11 @@ class HierarchicalJsonlDataset(Dataset):
                 if split and record.get("split") not in (None, split):
                     continue
                 records.append(record)
+        if cfg.data.extra_train and split == cfg.data.split:  # X3b: extra training records
+            for extra in cfg.data.extra_train:
+                with open(extra) as handle:
+                    records += [r for r in map(json.loads, filter(str.strip, handle))
+                                if r.get("split") in (None, split)]
         overrides = _shuffled_texts(records, cfg) if shuffle_descriptions else [None] * len(records)
         self.shuffled = bool(shuffle_descriptions)
         # X3: paraphrases, training split only.
@@ -166,6 +171,7 @@ def collate_packed(batch: list[PackedExample], pad_id: int) -> dict[str, torch.T
     pred_pos = torch.full((bsz, max_nodes), -1, dtype=torch.long)
     level_ids = torch.full((bsz, max_nodes), -1, dtype=torch.long)
     valid = torch.zeros((bsz, max_nodes), dtype=torch.bool)
+    text_nodes = torch.zeros((bsz, max_nodes), dtype=torch.bool)  # valid and has a description
     level_to_id = {"step": 0, "unit": 1, "approach": 2, "intent": 3}
     for i, ex in enumerate(batch):
         n = len(ex.nodes)
@@ -173,6 +179,7 @@ def collate_packed(batch: list[PackedExample], pad_id: int) -> dict[str, torch.T
         pred_pos[i, :n] = torch.tensor(ex.pred_seq_pos, dtype=torch.long)
         level_ids[i, :n] = torch.tensor([level_to_id[lv] for lv in ex.node_levels], dtype=torch.long)
         valid[i, :n] = True
+        text_nodes[i, :n] = torch.tensor([bool(nd.text.strip()) for nd in ex.nodes], dtype=torch.bool)
 
     ctx_items = [(i, ex.extra["ctx"]) for i, ex in enumerate(batch) if ex.extra.get("ctx") is not None]
     ctx: dict[str, torch.Tensor] = {}
@@ -206,6 +213,7 @@ def collate_packed(batch: list[PackedExample], pad_id: int) -> dict[str, torch.T
         "pred_pos": pred_pos,
         "level_ids": level_ids,
         "valid_nodes": valid,
+        "text_nodes": text_nodes,
         "n_units": torch.tensor([ex.extra.get("n_units", -1) for ex in batch], dtype=torch.long),
         "lm_input_ids": lm_ids,
         "lm_labels": lm_labels,

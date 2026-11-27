@@ -240,6 +240,10 @@ class DataConfig:
     # view row only: the LM prompt and every other split keep the teacher's texts.
     paraphrases: list[str] = field(default_factory=list)
     paraphrase_prob: float = 0.5
+    # Recipe v2, X3b: extra JSONL files of training records (e.g. CodeSearchNet-train docstring -> function
+    # programs), added to the TRAINING split only. Nodes with empty text get no view loss (and no text-side SIGReg);
+    # records with "no_lm": true get no LM loss.
+    extra_train: list[str] = field(default_factory=list)
 
 
 @dataclass

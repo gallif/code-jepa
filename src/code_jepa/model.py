@@ -232,6 +232,8 @@ class HierarchicalCodeJEPA(nn.Module):
         return self._orient(*self.view_embeddings(batch))
 
     def lm_forward(self, batch: dict) -> torch.Tensor:
+        if not (batch["lm_labels"] != -100).any():  # X3b: a batch of no_lm records only
+            return self.backbone.get_input_embeddings().weight.sum() * 0.0
         outputs = self.backbone(
             input_ids=batch["lm_input_ids"],
             attention_mask=batch["lm_attention_mask"],
@@ -266,12 +268,13 @@ class HierarchicalCodeJEPA(nn.Module):
             code, text = self.view_embeddings(batch)
             pred, target = self._orient(code, text)
             valid = batch["valid_nodes"]
+            tvalid = valid & batch["text_nodes"] if "text_nodes" in batch else valid  # X3b: no text, no view loss
             level_ids = batch["level_ids"]
             view_terms = []
             for i, level in enumerate(LEVEL_NAMES):
                 if not self._level_active(level):
                     continue
-                sel = valid & (level_ids == i)
+                sel = tvalid & (level_ids == i)
                 if sel.any():
                     p_l, c_l = pred[sel], target[sel]
                     if cfg.view.distance == "infonce":
@@ -294,13 +297,15 @@ class HierarchicalCodeJEPA(nn.Module):
                 losses["masked"] = pairwise_distance(ctx_pred, ctx_target, cfg.masked_nodes.distance)
             if cfg.sigreg.weight > 0:
                 sides = {"code": code, "text": text, "target": target}
+                target_is_text = cfg.view.direction == "code_to_text"
+                side_valid = {"code": valid, "text": tvalid, "target": tvalid if target_is_text else valid}
                 sig_terms, sig_w = [], []
                 for side in SIGREG_SIDES[cfg.sigreg.side]:
                     emb = sides[side]
                     for i, level in enumerate(LEVEL_NAMES):
                         if not self._level_active(level):
                             continue
-                        sel = valid & (level_ids == i)
+                        sel = side_valid[side] & (level_ids == i)
                         current = emb[sel].float() if sel.any() else emb.new_zeros((0, emb.size(-1)))
                         if cfg.sigreg.bank_size > 0:
                             term = self.banks[(side, level)].regularize(current, self.sigreg, self.training)
