@@ -3,7 +3,13 @@
 **Status:** approved by the owner (2026-11-24). The revised H1 rule in §4 was agreed with Ido on 2026-11-25,
 before any X1 number was read.
 
-**Base, from 2026-11-27 (owner's decision):** X3a = X1 + Llama-3-8B / gemma-2-9b description paraphrases
+**Base, from 2026-11-28 (owner's decision):** X4a = X3a with LM weight 1.0 → .3
+(`configs/tzag_recipe_x4a_lm03_s82.yaml`, run `runs/recipe/x4a_lm03_s82`, export `ws_v2/models/x4a_lm03_s82`). It
+needs the same paraphrase files as X3a. Every later arm is compared with it (`R_REF=x4a_lm03_s82`). It passed the
+merge rule against X3a: 8 of 17 zero-shot pointing rows better, none worse, KL −6 to −8%. See
+`docs/RESULTS_2026-11-25.md`, X4a.
+
+**Base, 2026-11-27 → 2026-11-28 (owner's decision):** X3a = X1 + Llama-3-8B / gemma-2-9b description paraphrases
 (`configs/tzag_recipe_x3a_para_s82.yaml`, run `runs/recipe/x3a_para_s82`, export `ws_v2/models/x3a_para_s82`). It needs
 the paraphrase files `ws_v2/data/x3/cc_train.{llama3-8b,gemma2-9b}.jsonl`. Every later arm changes one thing relative
 to it, and is compared with it (`R_REF=x3a_para_s82`). X3b's CodeSearchNet-train pairs are **not** part of the base.

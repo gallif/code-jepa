@@ -1,4 +1,4 @@
-# Recipe v2, X4a (2026-11-27): X3a with LM weight 1.0 -> .3 (passed the 1-epoch objective screen as o2). Full 4 epochs,
+# Recipe v2, X4a (2026-11-27), THE BASE from 2026-11-28: X3a with LM weight 1.0 -> .3 (passed the 1-epoch objective screen as o2). Full 4 epochs,
 # full scorecard (KL included), compared with X3a (R_REF=x3a_para_s82).
 backbone:
   name: Qwen/Qwen2.5-Coder-0.5B
