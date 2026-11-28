@@ -3,7 +3,13 @@
 **Status:** approved by the owner (2026-11-24). The revised H1 rule in §4 was agreed with Ido on 2026-11-25,
 before any X1 number was read.
 
-**Base, from 2026-11-28 (owner's decision):** X4a = X3a with LM weight 1.0 → .3
+**Base, from 2026-11-28 ~13:15 (owner's decision):** X4b = X4a with LM weight .3 → .1, i.e. X3a with LM .1
+(`configs/tzag_recipe_x4b_lm01_s82.yaml`, run `runs/recipe/x4b_lm01_s82`, export `ws_v2/models/x4b_lm01_s82`). It
+needs the same paraphrase files as X3a. Every later arm is compared with it (`R_REF=x4b_lm01_s82`). Against X4a: 7 of
+17 zero-shot pointing rows better, none worse, KL −5 to −9%; R4 gap share .118 vs .140 (H4 on hold). See
+`docs/RESULTS_2026-11-25.md`, X4b.
+
+**Base, 2026-11-28 morning (owner's decision):** X4a = X3a with LM weight 1.0 → .3
 (`configs/tzag_recipe_x4a_lm03_s82.yaml`, run `runs/recipe/x4a_lm03_s82`, export `ws_v2/models/x4a_lm03_s82`). It
 needs the same paraphrase files as X3a. Every later arm is compared with it (`R_REF=x4a_lm03_s82`). It passed the
 merge rule against X3a: 8 of 17 zero-shot pointing rows better, none worse, KL −6 to −8%. See

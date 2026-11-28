@@ -1,4 +1,4 @@
-# Recipe v2, X4b (2026-11-28): X4a (the base) with LM weight .3 -> .1 (o5 beat o2 on every row of the 1-epoch
+# Recipe v2, X4b (2026-11-28), THE BASE from 2026-11-28 ~13:15: X4a (the base) with LM weight .3 -> .1 (o5 beat o2 on every row of the 1-epoch
 # screen). 4 epochs, full scorecard, compared with X4a (R_REF=x4a_lm03_s82).
 backbone:
   name: Qwen/Qwen2.5-Coder-0.5B
