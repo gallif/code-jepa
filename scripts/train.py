@@ -240,7 +240,10 @@ def main() -> None:
             log_now = (step + 1) % cfg.train.log_every == 0
             losses = model.compute_losses(batch, grad_diag=log_now)
             loss = losses["total"] / cfg.train.grad_accum
-            loss.backward()
+            # With lm.weight 0, a batch whose JEPA terms were dropped (jepa_dropout) has no loss with a graph: skip its
+            # backward. Gradients stay None, so the optimizer step leaves the parameters unchanged for that batch.
+            if loss.requires_grad:
+                loss.backward()
             if (step + 1) % cfg.train.grad_accum == 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.max_grad_norm)
                 opt.step()
