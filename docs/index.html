@@ -114,6 +114,17 @@ ul.tight li{margin:4px 0}
 .stat .v small{font-size:14px;color:var(--ink-3);font-weight:500}
 footer{padding:32px 0 56px;color:var(--ink-3);font-size:13px}
 .theme-toggle{position:fixed;top:12px;right:12px;background:var(--surface);border:1px solid var(--line);color:var(--ink-2);border-radius:999px;padding:6px 10px;font:12px Inter,sans-serif;cursor:pointer}
+
+/* recipe v2 recap */
+.timeline td:nth-child(2){text-align:left;white-space:normal;min-width:220px}
+.timeline td:nth-child(3){text-align:left;white-space:normal;min-width:240px}
+.timeline td:nth-child(4){text-align:center}
+.prog .bar-row{grid-template-columns:120px 1fr 46px}
+.prog .bar.ours{background:var(--c-free)}
+.prog .bar.ref{background:var(--c-ext2)}
+.prog .bar.dim{background:var(--c-tree)}
+.target-mark{position:absolute;top:-3px;bottom:-3px;width:0;border-left:2px dashed var(--no)}
+@media (max-width:640px){.prog .bar-row{grid-template-columns:88px 1fr 40px}}
 </style>
 </head>
 <body>
@@ -125,12 +136,83 @@ footer{padding:32px 0 56px;color:var(--ink-3);font-size:13px}
     <h1>What did JEPA training buy us, and what did it cost?</h1>
     <p class="lede">We fine-tuned Qwen2.5-Coder-0.5B so that every block, function and whole program gets a vector that matches its plain-English description. This page walks through where those vectors beat the model we started from, where they don't, and how much the language model degraded along the way.</p>
     <nav class="toc">
-      <a href="#tldr">TL;DR</a><a href="#setup">Setup</a><a href="#s1">1 · Algorithm matching</a><a href="#s2">2 · Localisation</a><a href="#s3">3 · Robustness</a><a href="#s4">4 · vs. embedders</a><a href="#s5">5 · LM drift</a><a href="#s6">6 · Code generation</a><a href="#caveats">Caveats</a><a href="#reproduce">Reproduce</a>
+      <a href="#recipe-v2">New · Recipe v2 (24–29 Nov)</a><a href="#tldr">TL;DR</a><a href="#setup">Setup</a><a href="#s1">1 · Algorithm matching</a><a href="#s2">2 · Localisation</a><a href="#s3">3 · Robustness</a><a href="#s4">4 · vs. embedders</a><a href="#s5">5 · LM drift</a><a href="#s6">6 · Code generation</a><a href="#caveats">Caveats</a><a href="#reproduce">Reproduce</a>
     </nav>
   </div>
 </header>
 
 <main>
+
+<section id="recipe-v2"><div class="wrap">
+  <span class="num">Update · 29 Nov 2026</span>
+  <h2>Recipe v2: one week of changes to the training recipe</h2>
+  <p class="muted">After the benchmark report, two claims were still failing. <b>H1</b>: a description finds the block or function it describes better than off-the-shelf embedders. <b>H4</b>: one node vector can stand in for its code in the language model's context. Between 24 and 29 Nov we tried 11 recipe changes on branch <code>recipe-v2</code>, one at a time, each compared against the current base with paired bootstrap tests. The rules for a pass and for a merge were fixed before any number was read.</p>
+
+  <div class="two" style="margin-top:18px">
+    <div class="stat"><div class="k">Best H1 row so far: KodCode functions R@1, 1 program</div><div class="v">.890 <small>vs .908 Qwen3-Emb</small></div><div class="k">gap .018, down from .054 for the released model</div></div>
+    <div class="stat"><div class="k">Current base</div><div class="v">X4b</div><div class="k">X1 span tokens + paraphrased descriptions + LM loss weight .1</div></div>
+  </div>
+
+  <div class="verdicts">
+    <div class="verdict"><div class="claim">H1 · pointing beats every off-the-shelf embedder</div>
+      <div class="pills"><span class="pill mid">≈ Close, still failing</span></div>
+      <div class="detail">Steps win everywhere, by .15 to .18, with both teachers' queries. TACO functions win by .07. KodCode functions still trail Qwen3-Emb by .018, and the phi-4 query margin of ≥ .05 holds on 2 of 4 rows.</div></div>
+    <div class="verdict"><div class="claim">H4 · a node vector compresses its code</div>
+      <div class="pills"><span class="pill no">✗ On hold</span></div>
+      <div class="detail">Every model sits at a gap share of .12 to .14, against a bar of .20. The best vector is a reconstruction (ICAE-style) objective, not JEPA. On 27 Nov we put H4 on hold and made H1 the only target.</div></div>
+  </div>
+
+  <h3>What moved the H1 row</h3>
+  <div class="chart prog">
+    <div class="chart-title">KodCode functions, description → function, R@1 at 1 program</div>
+    <div class="chart-sub">Zero-shot readout. The axis starts at .75. Lighter bars: the base before the LM-weight change.</div>
+    <div class="bar-row"><div class="who">free (released)</div><div class="track"><div class="bar dim" style="width:52.0%"></div></div><div class="val">0.854</div></div><div class="bar-row"><div class="who">X1</div><div class="track"><div class="bar dim" style="width:37.0%"></div></div><div class="val">0.824</div></div><div class="bar-row"><div class="who">X3a</div><div class="track"><div class="bar dim" style="width:34.5%"></div></div><div class="val">0.819</div></div><div class="bar-row"><div class="who">X4a · LM .3</div><div class="track"><div class="bar ours" style="width:53.0%"></div></div><div class="val">0.856</div></div><div class="bar-row best"><div class="who">X4b · LM .1</div><div class="track"><div class="bar ours" style="width:70.0%"></div></div><div class="val">0.890</div></div><div class="bar-row"><div class="who">Qwen3-Emb</div><div class="track"><div class="bar ref" style="width:79.0%"></div></div><div class="val">0.908</div></div>
+  </div>
+  <p>The biggest lever was the <b>weight of the language-model loss</b>. Cutting it from 1.0 to .3, then to .1, improved pointing on every row: KodCode functions went from .819 to .856 to .890. It also <em>lowered</em> drift from the original model (KL −6% to −9% at each step). Removing the LM loss entirely went too far: KL on code rose by 80% to 270%, and the KodCode gain disappeared.</p>
+
+  <h3>Every run this week</h3>
+  <div class="tbl"><table class="timeline">
+    <tr><th>Run</th><th style="text-align:left">Change</th><th style="text-align:left">Outcome</th><th>Merged</th></tr>
+    <tr><td>X0 · 25 Nov</td><td>Diagnostics: an MLP adapter for the R4 reader; pooled code states instead of the unit token</td><td>The adapter is not the bottleneck. Pooled states beat the unit token, but the untrained model pooled does almost as well.</td><td>n/a</td></tr>
+    <tr><td>X1 · 25 Nov</td><td>Unit tokens attend to their whole span and their steps</td><td>TACO functions +.036, gap share .105 → .133. KodCode functions −.030 (CI includes 0).</td><td><span class="pill yes">✓ base</span></td></tr>
+    <tr><td>X2 · 26 Nov</td><td>Code → code JEPA: predict a held-out function from its neighbours</td><td>Unit embeddings collapsed.</td><td><span class="pill no">✗</span></td></tr>
+    <tr><td>X2r · 26–27 Nov</td><td>X2 rewired: EMA target, separate predictor head, collapse guard (weights .5 and .1)</td><td>Collapse fixed, but pointing got worse for an R4 gain of ≈ 0.</td><td><span class="pill no">✗ parked</span></td></tr>
+    <tr><td>X3a · 27 Nov</td><td>Descriptions paraphrased by Llama-3-8B and gemma-2-9b (50% of the time)</td><td>Small gains: 4 of 17 rows better, none worse, at no cost.</td><td><span class="pill yes">✓ base</span></td></tr>
+    <tr><td>X3b · 27 Nov</td><td>+ 4,000 CodeSearchNet-train docstring programs</td><td>CSN test +.137, but CSN is then in-distribution. No zero-shot gain; steps got worse.</td><td><span class="pill no">✗</span></td></tr>
+    <tr><td>Screen · 27 Nov</td><td>1-epoch screen: view weight ×3, SIGReg on units and steps ×3, two predictor tokens, LM weight .3</td><td>Only LM .3 helped. Higher view weight halved the step embeddings' rank; SIGReg ×3 hurt every row.</td><td>n/a</td></tr>
+    <tr><td>X4a · 28 Nov</td><td>LM weight 1.0 → .3</td><td>8 of 17 rows better, none worse. KodCode functions +.037. KL −6% to −8%.</td><td><span class="pill yes">✓ base</span></td></tr>
+    <tr><td>X4b · 28 Nov</td><td>LM weight .3 → .1</td><td>7 of 17 rows better, none worse. KodCode functions .890 (+.034). KL −5% to −9%. Gap share .140 → .118.</td><td><span class="pill yes">✓ current</span></td></tr>
+    <tr><td>X3c · 28 Nov</td><td>+ granite rewrites + "user question" paraphrases from all three writers</td><td>KodCode functions −.037. Human docstrings +.018.</td><td><span class="pill no">✗</span></td></tr>
+    <tr><td>X3d · 28 Nov</td><td>+ granite rewrites only</td><td>Neutral: no row changed beyond the seed spread.</td><td><span class="pill no">✗</span></td></tr>
+    <tr><td>X4d · 29 Nov</td><td>LM weight .1 → 0 (it won its 1-epoch screen 12 of 12)</td><td>KL on code +80% to +270%. KodCode functions −.013. The screen's gain did not hold at 4 epochs.</td><td><span class="pill no">✗</span></td></tr>
+  </table></div>
+
+  <h3>Compression (H4), for the record</h3>
+  <div class="chart prog">
+    <div class="chart-title">R4 gap share: how much of the none → full-code gap a unit vector closes</div>
+    <div class="chart-sub">Higher is better; the pre-registered bar is .20. Not optimised since 27 Nov.</div>
+    <div class="bar-row"><div class="who">free (released)</div><div class="track"><div class="bar dim" style="width:42.0%"></div></div><div class="val">0.105</div></div><div class="bar-row"><div class="who">X1</div><div class="track"><div class="bar dim" style="width:53.2%"></div></div><div class="val">0.133</div></div><div class="bar-row"><div class="who">X3a</div><div class="track"><div class="bar dim" style="width:55.6%"></div></div><div class="val">0.139</div></div><div class="bar-row"><div class="who">X4a · LM .3</div><div class="track"><div class="bar ours" style="width:56.0%"></div></div><div class="val">0.140</div></div><div class="bar-row"><div class="who">X4b · LM .1</div><div class="track"><div class="bar ours" style="width:47.2%"></div></div><div class="val">0.118</div></div><div class="bar-row"><div class="who">recon (ICAE-style)</div><div class="track"><div class="bar ref" style="width:67.6%"></div></div><div class="val">0.169</div></div>
+  </div>
+  <p class="small muted">Pointing and compression pull against each other. The run that helped H1 most (X4b) also has the lowest gap share since X1. The two goals may need separate recipes.</p>
+
+  <h3>What we learned</h3>
+  <ul class="tight">
+    <li><b>The LM loss was competing with the embeddings.</b> Turning it down helps H1 and reduces drift, down to about .1. At 0, nothing keeps the language model in place.</li>
+    <li><b>Paraphrased descriptions help a little, then saturate.</b> Two rewrite writers helped; a third added nothing. A different register (user questions) helped human docstrings but hurt KodCode.</li>
+    <li><b>Training on an evaluation corpus is not a zero-shot win.</b> CodeSearchNet-train pairs only improved CodeSearchNet.</li>
+    <li><b>1-epoch screens are useful for direction, not size.</b> They ranked the LM weights correctly but overstated LM 0 on the KodCode row.</li>
+  </ul>
+
+  <div class="callout warn"><b>Caveat: one seed</b>Every run this week used seed 82. The H1 rules compare margins against the seed spread, so the .018 gap is not yet a final verdict.</div>
+
+  <h3>Next</h3>
+  <ul class="tight">
+    <li><b>Recommended:</b> train X4b at seeds 23 and 37 (about 6 h) to measure its seed spread, before any H1 claim.</li>
+    <li><b>Option:</b> LM weight .03 at full length (X4c). It passed its screen, but its KodCode gain there was not significant.</li>
+  </ul>
+  <p class="small muted">Source: <code>docs/RESULTS_2026-11-25.md</code> and <code>plans/recipe_v2_plan_2026-11-24.md</code> on branch <code>recipe-v2</code>. The benchmark report below is unchanged from 15 Nov.</p>
+</div></section>
+
 <section id="tldr"><div class="wrap">
   <span class="num">TL;DR</span>
   <h2>Five claims, checked</h2>
@@ -336,7 +418,7 @@ footer{padding:32px 0 56px;color:var(--ink-3);font-size:13px}
 </div></section>
 </main>
 
-<footer><div class="wrap">Code-JEPA · benchmark explainer generated from the 2026-11-15 report.</div></footer>
+<footer><div class="wrap">Code-JEPA · benchmark explainer generated from the 2026-11-15 report · Recipe v2 update, 29 Nov 2026.</div></footer>
 
 <script>
 const M = {
