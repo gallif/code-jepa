@@ -18,7 +18,7 @@ from code_jepa.metrics import representation_metrics
 from code_jepa.model import HierarchicalCodeJEPA, build_tiny_backbone
 from code_jepa.tokenize_utils import load_tokenizer
 
-LOG_KEYS = ("total", "lm", "view", "sigreg", "view_step", "view_unit", "view_approach", "view_intent")
+LOG_KEYS = ("total", "lm", "view", "sigreg", "masked", "view_step", "view_unit", "view_approach", "view_intent")
 
 
 def set_seed(seed: int) -> None:
@@ -33,6 +33,8 @@ def param_groups(model: HierarchicalCodeJEPA, cfg: ExperimentConfig):
     new_ids = {id(p) for p in model.heads.parameters()} | {id(p) for p in model.sigreg.parameters()}
     if model.text_heads is not None:
         new_ids |= {id(p) for p in model.text_heads.parameters()}
+    if model.masked_head is not None:
+        new_ids |= {id(p) for p in model.masked_head.parameters()}
     emb = model.backbone.get_input_embeddings().weight
     new_ids.add(id(emb))
     backbone, new_params = [], []
@@ -117,6 +119,23 @@ def evaluate(model: HierarchicalCodeJEPA, loader: DataLoader, device: torch.devi
     return row
 
 
+def ema_momentum(cfg: ExperimentConfig, opt_step: int, total: int) -> float:
+    start, end = cfg.objectives.masked_nodes.ema_momentum
+    return start + (end - start) * min(opt_step / max(total, 1), 1.0)
+
+
+def collapsed(cfg: ExperimentConfig, row: dict, step: int) -> str | None:
+    """The collapse guard's message if ``row`` breaks ``train.collapse_guard``, else None."""
+    guard = cfg.train.collapse_guard
+    if not guard or step < int(guard.get("after_step", 0)):
+        return None
+    metric, floor = guard["metric"], float(guard["min"])
+    value = row.get(metric)
+    if value is not None and value < floor:
+        return f"collapse guard: {metric}={value:.3f} < {floor} at step {step}"
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train hierarchical Code-JEPA")
     parser.add_argument("--config", type=str, default="configs/default.yaml")
@@ -179,6 +198,9 @@ def main() -> None:
         cfg.backbone.grad_checkpointing = False
         cfg.backbone.dtype = "fp32"
     model = HierarchicalCodeJEPA(cfg, tokenizer, backbone=backbone).to(device)
+    use_ema = cfg.objectives.masked_nodes.enabled and cfg.objectives.masked_nodes.target == "ema"
+    if use_ema:
+        model.init_ema()
     if device.type == "cuda":
         print(
             f"device={device} gpu={torch.cuda.get_device_name(0)} "
@@ -207,6 +229,8 @@ def main() -> None:
 
     model.train()
     step = 0
+    opt_step = 0
+    total_opt = (cfg.train.max_steps or cfg.train.epochs * len(loader)) // cfg.train.grad_accum
     opt.zero_grad(set_to_none=True)
     t0 = time.time()
     for epoch in range(cfg.train.epochs):
@@ -216,11 +240,17 @@ def main() -> None:
             log_now = (step + 1) % cfg.train.log_every == 0
             losses = model.compute_losses(batch, grad_diag=log_now)
             loss = losses["total"] / cfg.train.grad_accum
-            loss.backward()
+            # With lm.weight 0, a batch whose JEPA terms were dropped (jepa_dropout) has no loss with a graph: skip its
+            # backward. Gradients stay None, so the optimizer step leaves the parameters unchanged for that batch.
+            if loss.requires_grad:
+                loss.backward()
             if (step + 1) % cfg.train.grad_accum == 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.max_grad_norm)
                 opt.step()
                 opt.zero_grad(set_to_none=True)
+                opt_step += 1
+                if use_ema:
+                    model.update_ema(ema_momentum(cfg, opt_step, total_opt))
             step += 1
             if step % cfg.train.log_every == 0:
                 row = {
@@ -240,7 +270,13 @@ def main() -> None:
             if eval_loader is not None and cfg.train.eval_every and step % cfg.train.eval_every == 0:
                 row = {"split": "eval", "step": step, "epoch": epoch, **evaluate(model, eval_loader, device)}
                 append_jsonl(metrics_path, row)
-                print(f"eval@{step}", {k: round(v, 4) for k, v in row.items() if k in ("eval_lm", "eval_view", "eval_cos_centered_intent", "eval_cos_centered_step", "eval_erank_code_intent", "eval_erank_code_step", "eval_level_sep_acc")})
+                print(f"eval@{step}", {k: round(v, 4) for k, v in row.items() if k in ("eval_lm", "eval_view", "eval_masked", "eval_erank_code_unit", "eval_cos_centered_intent", "eval_cos_centered_step", "eval_erank_code_intent", "eval_erank_code_step", "eval_level_sep_acc")})
+                msg = collapsed(cfg, row, step)
+                if msg:
+                    torch.save({"model": model.state_dict(), "step": step}, output_dir / "collapsed.pt")
+                    (output_dir / "COLLAPSED").write_text(msg + "\n")
+                    print(msg, flush=True)
+                    raise SystemExit(3)
             if step % cfg.train.save_every == 0:
                 torch.save({"model": model.state_dict(), "step": step}, output_dir / f"step_{step}.pt")
             if cfg.train.max_steps and step >= cfg.train.max_steps:

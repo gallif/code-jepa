@@ -95,6 +95,10 @@ class HierarchyConfig:
     # code token, as in E2, while steps/units keep the tree mask (free-program-token control).
     # "units_and_code": both (hybrid: keeps the unit -> program link without the bottleneck).
     program_tokens: str = "tree"
+    # "tree": unit tokens read their header lines (lines in no step) and their step tokens (E4 and the
+    # released free / tree models). "span": they read every code token of their function. "span_and_steps":
+    # every code token of their function and their step tokens (recipe v2, X1).
+    unit_tokens: str = "tree"
     # "span": every node token reads its own span (default). "program": step/unit descriptions keep their
     # segments but target the program's approach token (same amount of text, no span grounding control).
     ground: str = "span"
@@ -135,9 +139,35 @@ class ViewObjective:
 
 @dataclass
 class MaskedNodesObjective:
+    """Code -> code JEPA (recipe v2, X2): predict a held-out unit's embedding from the rest of the program.
+
+    For a program with >= ``min_units`` top-level units, one target unit u (a unit that contains no other
+    top-level unit) is drawn per example: at random each time in training, fixed per example in eval. A
+    second, *context* row holds the program's code with u's lines deleted (original position ids kept, so
+    there is a gap where u was) and the node tokens of every node outside u. A ``<pred_unit>`` token at u's
+    position reads the context row's unit / approach / intent tokens (``pred_reads: nodes``), or those plus
+    every remaining code token (``nodes_and_code``). Its projection (text-side heads, as for the other
+    predictor tokens) is pulled to u's code-side unit embedding from the normal row, with ``distance``.
+    """
+
     enabled: bool = False
+    # Only "unit" is implemented. The default is kept for older configs, which all have enabled: false.
     levels: list[str] = field(default_factory=lambda: ["step", "unit"])
+    # Where u's target embedding comes from: "no_detach" (the online full row, trained by this loss; the
+    # 2026-11-25 X2 run, which collapsed), "detach" (the online full row, stop-grad) or "ema" (an EMA copy of
+    # backbone + heads run on the full row, as in I-JEPA; the re-wired X2).
     target: str = "no_detach"
+    # EMA momentum, linear from the first value to the second over training (I-JEPA: 0.996 -> 1.0).
+    ema_momentum: list[float] = field(default_factory=lambda: [0.996, 1.0])
+    # "shared": the prediction goes through the unit projection head used for retrieval (2026-11-25 X2).
+    # "separate": its own predictor head, so this loss does not reshape the retrieval head directly.
+    predictor_head: str = "shared"
+    weight: float = 0.5
+    distance: str = "cosine"
+    pred_reads: str = "nodes"
+    min_units: int = 2
+    # Apply SIGReg (at the unit level's weight) to the context predictions too.
+    sigreg: bool = True
 
 
 @dataclass
@@ -188,6 +218,9 @@ class TrainConfig:
     save_every: int = 500
     num_workers: int = 0
     max_grad_norm: float = 1.0
+    # Stop training if an eval metric falls below a floor, e.g. {metric: eval_erank_code_unit, min: 20,
+    # after_step: 800}. Saves collapsed.pt (not last.pt), writes COLLAPSED in the output dir, and exits with code 3.
+    collapse_guard: dict[str, Any] | None = None
 
 
 @dataclass
@@ -201,6 +234,16 @@ class DataConfig:
     # Evaluation and the LM prompt always use the true texts.
     shuffle_descriptions: bool = False
     shuffle_seed: int = 0
+    # Recipe v2, X3: JSONL files of description paraphrases, rows {"id", "node_id", "level", "text"} (record id and
+    # node id as in the training file). In the TRAINING split, each time an example is drawn, every node that has
+    # paraphrases gets one of them (uniformly) with probability paraphrase_prob, otherwise the teacher's text. The
+    # view row only: the LM prompt and every other split keep the teacher's texts.
+    paraphrases: list[str] = field(default_factory=list)
+    paraphrase_prob: float = 0.5
+    # Recipe v2, X3b: extra JSONL files of training records (e.g. CodeSearchNet-train docstring -> function
+    # programs), added to the TRAINING split only. Nodes with empty text get no view loss (and no text-side SIGReg);
+    # records with "no_lm": true get no LM loss.
+    extra_train: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import warnings
 from pathlib import Path
 
@@ -101,6 +102,19 @@ class HierarchicalCodeJEPA(nn.Module):
                 {level: ProjectionHead(hidden, out_dim, cfg.projection_head.layers) for level in LEVEL_NAMES}
             )
         )
+        mcfg = cfg.objectives.masked_nodes
+        if mcfg.predictor_head not in ("shared", "separate"):
+            raise ValueError(f"masked_nodes.predictor_head must be shared | separate, got {mcfg.predictor_head!r}")
+        # X2 predictor head (only with predictor_head: separate). Registered, so it is saved and optimised.
+        self.masked_head = (
+            ProjectionHead(hidden, out_dim, cfg.projection_head.layers)
+            if mcfg.enabled and mcfg.predictor_head == "separate"
+            else None
+        )
+        # X2 EMA target encoder (backbone + code-side heads). Deliberately not a registered submodule: it is
+        # not in state_dict (so exports and strict loads are unchanged), not moved by .to(), and gets no
+        # gradient. Built by init_ema() after the model is on its device; updated by update_ema().
+        object.__setattr__(self, "_ema", None)
         self.stop_grad = resolve_stop_grad(cfg.objectives.view)
         self.sigreg = SIGReg(knots=cfg.objectives.sigreg.knots, num_proj=cfg.objectives.sigreg.num_proj)
         sig_on = cfg.objectives.sigreg.side
@@ -126,11 +140,28 @@ class HierarchicalCodeJEPA(nn.Module):
             self.backbone.gradient_checkpointing_enable()
         self.backbone.config.use_cache = False
 
+    def init_ema(self) -> None:
+        """Build the EMA target encoder as a frozen copy of the current backbone and code-side heads."""
+        ema = nn.ModuleDict({"backbone": copy.deepcopy(self.backbone), "heads": copy.deepcopy(self.heads)})
+        ema.requires_grad_(False)
+        ema.eval()
+        object.__setattr__(self, "_ema", ema)
+
+    @torch.no_grad()
+    def update_ema(self, momentum: float) -> None:
+        if self._ema is None:
+            return
+        online = list(self.backbone.parameters()) + list(self.heads.parameters())
+        target = list(self._ema["backbone"].parameters()) + list(self._ema["heads"].parameters())
+        for p_t, p_o in zip(target, online, strict=True):
+            p_t.mul_(momentum).add_(p_o.detach().to(p_t.dtype), alpha=1.0 - momentum)
+
     def _forward_hidden(
         self,
         input_ids: torch.Tensor,
         attention_mask,
         position_ids: torch.Tensor | None = None,
+        backbone: nn.Module | None = None,
     ) -> torch.Tensor:
         kwargs = {
             "input_ids": input_ids,
@@ -140,7 +171,7 @@ class HierarchicalCodeJEPA(nn.Module):
         }
         if position_ids is not None:
             kwargs["position_ids"] = position_ids
-        outputs = self.backbone(**kwargs)
+        outputs = (self.backbone if backbone is None else backbone)(**kwargs)
         if outputs.hidden_states is not None:
             return outputs.hidden_states[-1]
         return outputs.last_hidden_state
@@ -201,6 +232,8 @@ class HierarchicalCodeJEPA(nn.Module):
         return self._orient(*self.view_embeddings(batch))
 
     def lm_forward(self, batch: dict) -> torch.Tensor:
+        if not (batch["lm_labels"] != -100).any():  # X3b: a batch of no_lm records only
+            return self.backbone.get_input_embeddings().weight.sum() * 0.0
         outputs = self.backbone(
             input_ids=batch["lm_input_ids"],
             attention_mask=batch["lm_attention_mask"],
@@ -226,19 +259,22 @@ class HierarchicalCodeJEPA(nn.Module):
         apply_view = True
         if self.training and cfg.jepa_dropout > 0:
             apply_view = torch.rand((), device=device) >= cfg.jepa_dropout
-        need_view = with_embeddings or (apply_view and (cfg.view.weight > 0 or cfg.sigreg.weight > 0))
+        need_view = with_embeddings or (
+            apply_view and (cfg.view.weight > 0 or cfg.sigreg.weight > 0 or cfg.masked_nodes.enabled)
+        )
 
         pred = target = None
         if need_view:
             code, text = self.view_embeddings(batch)
             pred, target = self._orient(code, text)
             valid = batch["valid_nodes"]
+            tvalid = valid & batch["text_nodes"] if "text_nodes" in batch else valid  # X3b: no text, no view loss
             level_ids = batch["level_ids"]
             view_terms = []
             for i, level in enumerate(LEVEL_NAMES):
                 if not self._level_active(level):
                     continue
-                sel = valid & (level_ids == i)
+                sel = tvalid & (level_ids == i)
                 if sel.any():
                     p_l, c_l = pred[sel], target[sel]
                     if cfg.view.distance == "infonce":
@@ -255,15 +291,21 @@ class HierarchicalCodeJEPA(nn.Module):
                     view_terms.append(term)
             if view_terms:
                 losses["view"] = torch.stack(view_terms).mean()
+            ctx_pred = None
+            if cfg.masked_nodes.enabled and "ctx_input_ids" in batch:
+                ctx_pred, ctx_target = self.masked_unit_forward(batch, code)
+                losses["masked"] = pairwise_distance(ctx_pred, ctx_target, cfg.masked_nodes.distance)
             if cfg.sigreg.weight > 0:
                 sides = {"code": code, "text": text, "target": target}
+                target_is_text = cfg.view.direction == "code_to_text"
+                side_valid = {"code": valid, "text": tvalid, "target": tvalid if target_is_text else valid}
                 sig_terms, sig_w = [], []
                 for side in SIGREG_SIDES[cfg.sigreg.side]:
                     emb = sides[side]
                     for i, level in enumerate(LEVEL_NAMES):
                         if not self._level_active(level):
                             continue
-                        sel = valid & (level_ids == i)
+                        sel = side_valid[side] & (level_ids == i)
                         current = emb[sel].float() if sel.any() else emb.new_zeros((0, emb.size(-1)))
                         if cfg.sigreg.bank_size > 0:
                             term = self.banks[(side, level)].regularize(current, self.sigreg, self.training)
@@ -274,6 +316,9 @@ class HierarchicalCodeJEPA(nn.Module):
                         sig_terms.append(term)
                         lw = cfg.sigreg.level_weights or {}
                         sig_w.append(float(lw.get(level, cfg.sigreg.weight)))
+                if ctx_pred is not None and cfg.masked_nodes.sigreg and ctx_pred.size(0) >= 2:
+                    sig_terms.append(self.sigreg(ctx_pred.float()))
+                    sig_w.append(float((cfg.sigreg.level_weights or {}).get("unit", cfg.sigreg.weight)))
                 if sig_terms:
                     stacked = torch.stack(sig_terms)
                     losses["sigreg"] = stacked.mean()  # unweighted, for logging
@@ -307,4 +352,47 @@ class HierarchicalCodeJEPA(nn.Module):
             + cfg.view.weight * losses["view"]
             + losses.get("sigreg_weighted", cfg.sigreg.weight * losses["sigreg"])
         )
+        if "masked" in losses:
+            losses["total"] = losses["total"] + cfg.masked_nodes.weight * losses["masked"]
         return losses
+
+    def masked_unit_forward(self, batch: dict, code: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """X2: (prediction, target) for the held-out units of the batch's context rows.
+
+        prediction: the context row's ``<pred_unit>`` state through the unit head (text-side heads, as for
+        the other predictor tokens) or, with ``predictor_head: separate``, through ``masked_head``.
+        target: the held-out unit's code-side embedding from the full row: the online one (``code``; detached
+        with ``target: detach``) or, with ``target: ema``, the EMA encoder's, without gradient."""
+        mcfg = self.cfg.objectives.masked_nodes
+        hidden = self._forward_hidden(
+            batch["ctx_input_ids"],
+            {"full_attention": batch["ctx_attention_mask"]},
+            batch["ctx_position_ids"],
+        )
+        state = self._gather(hidden, batch["ctx_pred_pos"].unsqueeze(1))  # [Bc, 1, H]
+        unit_id = LEVEL_NAMES.index("unit")
+        level = torch.full(state.shape[:2], unit_id, dtype=torch.long, device=state.device)
+        valid = torch.ones(state.shape[:2], dtype=torch.bool, device=state.device)
+        if self.masked_head is not None:
+            pred = self.masked_head(state[:, 0].float())
+        else:
+            pred = self._project(state, level, valid, heads=self.text_heads)[:, 0]
+        rows, nodes = batch["ctx_batch_idx"], batch["ctx_target_node"]
+        if mcfg.target == "ema":
+            if self._ema is None:
+                raise RuntimeError("masked_nodes.target=ema: call model.init_ema() after moving the model")
+            with torch.no_grad():
+                hidden_t = self._forward_hidden(
+                    batch["view_input_ids"][rows],
+                    {"full_attention": batch["view_attention_mask"][rows]},
+                    batch["view_position_ids"][rows],
+                    backbone=self._ema["backbone"],
+                )
+                pos = batch["node_pos"][rows, nodes]
+                vec = hidden_t[torch.arange(rows.numel(), device=pos.device), pos]
+                target = self._ema["heads"]["unit"](vec.float())
+            return pred, target
+        target = code[rows, nodes]
+        if mcfg.target == "detach":
+            target = target.detach()
+        return pred, target

@@ -1,0 +1,76 @@
+# Recipe v2, X3c (2026-11-28): x4a_lm03 plus six paraphrase writers / styles: the Llama-3 and gemma-2 rewrites of X3a,
+# granite-3.1-8b rewrites, and the question style from all three (bench/gen_paraphrases.py --style question).
+# Probability .5 as in X3a; one of the node's paraphrases is drawn uniformly. Compared with x4a_lm03_s82.
+backbone:
+  name: Qwen/Qwen2.5-Coder-0.5B
+  cache_dir: /mnt/storage/users/glifshitz/code-jepa/models/hf
+  local_files_only: true
+  lora: false
+  dtype: bf16
+  grad_checkpointing: true
+  attn_implementation: eager
+hierarchy:
+  node_levels: [step, unit, approach, intent]
+  node_encoding: tree_mask
+  step_depth: 2
+  max_nodes: 96
+  max_row_tokens: 2048
+  program_tokens: all_code
+  unit_tokens: span_and_steps
+predictor:
+  tokens_per_level: 1
+  level_specific: true
+objectives:
+  lm:
+    weight: 0.3
+    prompt: [intent, approach]
+  view:
+    weight: 0.5
+    distance: cosine
+    stop_grad: none
+    direction: text_to_code
+    levels: [step, unit, approach, intent]
+  chain: false
+  masked_nodes:
+    enabled: false
+    levels: [step, unit]
+    target: no_detach
+  cross_solution: false
+  sigreg:
+    weight: 0.3
+    num_proj: 1024
+    knots: 17
+    bank_size: 32
+    side: both
+    level_weights: {step: 0.1, unit: 0.1, approach: 0.3, intent: 0.3}
+  jepa_dropout: 0.5
+projection_head:
+  dim: 256
+  layers: 2
+train:
+  lr_backbone: 1.0e-5
+  lr_new_params: 5.0e-5
+  epochs: 4
+  batch_size: 8
+  grad_accum: 1
+  seed: 82
+  output_dir: /mnt/storage/users/glifshitz/code-jepa/runs/recipe/x3c_x4a_s82
+  log_every: 10
+  eval_every: 100
+  save_every: 4000
+  num_workers: 0
+  max_grad_norm: 1.0
+data:
+  jsonl: /mnt/storage/initzan/hjepa_code/hierarchy/full/code_contests.jsonl
+  split: train
+  eval_split: val
+  max_samples: null
+  eval_max_samples: null
+  paraphrases:
+  - /mnt/storage/users/glifshitz/code-jepa/ws_v2/data/x3/cc_train.llama3-8b.jsonl
+  - /mnt/storage/users/glifshitz/code-jepa/ws_v2/data/x3/cc_train.gemma2-9b.jsonl
+  - /mnt/storage/users/glifshitz/code-jepa/ws_v2/data/x3/cc_train.granite3.1-8b.jsonl
+  - /mnt/storage/users/glifshitz/code-jepa/ws_v2/data/x3/cc_train.llama3-8b.question.jsonl
+  - /mnt/storage/users/glifshitz/code-jepa/ws_v2/data/x3/cc_train.gemma2-9b.question.jsonl
+  - /mnt/storage/users/glifshitz/code-jepa/ws_v2/data/x3/cc_train.granite3.1-8b.question.jsonl
+  paraphrase_prob: 0.5
