@@ -6,6 +6,9 @@ descriptions at multiple abstraction levels. See
 
 Phase 1 (Program JEPA) is preserved at git tag `phase1-final`.
 
+**Project page:** <https://gallif.github.io/code-jepa/>. It has a plain-language walkthrough of the benchmark
+report and the latest recipe updates. Its source is [docs/index.html](docs/index.html).
+
 ## Model
 
 A pretrained Qwen2.5-Coder backbone encodes **code only** with one special token per
